@@ -18,6 +18,13 @@ familyKey     = sha256("mode:wt:v1\0" + gitCommonDir)
 - 从任意子目录执行命令都要先解析到仓库根；禁止用 cwd 的 basename 或相对路径当身份。
 - 主工作树取 `git worktree list --porcelain` 的第一个非 bare 条目，只用于展示与拒绝删除。命令不要求主树目录存在；主树被移动或删除时如实报告，不自动重建。
 
+## 存放位置
+
+- 默认把工作树放在仓库外的家族容器，例如 `<主树父目录>/<主树名>-worktrees/<slug>`，每棵树一个子目录；容器可由共享配置覆盖。
+- 不默认放进主树工作目录：主树工作目录删除或移动会连带丢失这些 checkout。允许显式配置到主树已 gitignore 的 `.local/`，但 `add`/`config` 必须持续警告耦合风险；其它仓库内部路径默认拒绝。
+- 存在性唯一真源仍是 `git worktree list`。工作树元数据在 `<gitCommonDir>/worktrees/`，从任一存活工作树都能 `list`/`add`/`remove`/`prune` 整个家族；主树目录不存在只影响该条目（标 `prunable`）。
+- `gitCommonDir` 本身丢失或移动时全部工作树失效；报告家族不可达，不尝试猜测或重建旧路径。
+
 ## 状态归属
 
 | 内容 | 位置 | 生命周期 |
@@ -69,7 +76,7 @@ familyKey     = sha256("mode:wt:v1\0" + gitCommonDir)
 
 | 子命令 | 行为 | 硬性约束 |
 | --- | --- | --- |
-| `add <名称>` | 基于**当前树 HEAD** 新建 worktree 与新分支，默认路径 `<主树父目录>/<主树名>-<slug>` | `--from <ref>`、`--branch`、`--detach`、`--dir`；不复制 `node_modules`、`.env`、证书、运行状态；结束打印解析后的配置、分配端口与下一步命令 |
+| `add <名称>` | 基于**当前树 HEAD** 新建 worktree 与新分支，默认路径 `<主树父目录>/<主树名>-worktrees/<slug>` | `--from <ref>`、`--branch`、`--detach`、`--dir`；不复制 `node_modules`、`.env`、证书、运行状态；结束打印解析后的配置、分配端口与下一步命令 |
 | `list` | 全家族概览 | 只读、不取其它树的锁；`--all` 含墓碑，`--health` 才做 HTTP 探测，`--json` 显式启用 |
 | `status [名称]` | 单树详情：git 摘要 + 运行状态 + 配置来源 | 读他人 `runtime.json` 必须校验 `repoKey`、PID 创建时间、`instanceId`；未通过写“状态过期”，不访问旧端口 |
 | `config` | 合并配置与来源标签 | `--show` 默认；`--explain <key>` 输出完整优先级链；`--diff` 列本树覆盖；`--set k=v --scope shared\|local`；`--json` |
