@@ -60,6 +60,19 @@ projectName   = sanitizedRepoName + "-" + repoKey[0:12] + "-" + mode
 - 缓存目录、Unix socket、锁名、临时资源也按 repoKey/mode/serviceName 隔离，并遵守名称长度与平台限制。
 - 路径移动会改变默认身份，旧卷不会自动迁移或删除。确实需要跨路径稳定时允许显式实例键，并提醒多个 checkout 使用同一键会共享命名空间；不要默认只用 Git remote，因为多个 worktree 会因此冲突。
 
+### 多 worktree：家族身份（可选）
+
+需要支持 git worktree 并行开发时，在上面的身份之上再加一层家族身份，不修改 `repoKey` 算法：
+
+```text
+gitCommonDir = realpath(git rev-parse --path-format=absolute --git-common-dir)
+familyKey    = sha256("mode:wt:v1\0" + gitCommonDir)
+```
+
+- `repoKey` 继续按各树路径派生，端口、日志、锁、证书目录、容器与卷命名空间互不干扰；`familyKey` 只用于共享配置、家族注册表与家族锁，不参与端口派生。
+- `gitCommonDir` 对同一 clone 的所有 worktree 相同、对不同 clone 不同，正好满足“多树共享策略但不跨 clone 共享”。
+- 状态归属、配置作用域（shared/local/derived）、端口避让、删除事务与变更感知见 [工作树](worktrees.md)。
+
 ### 端口冲突与真实分配
 
 哈希碰撞和外部端口占用都正常存在。HTTP 服务从基线开始实际 bind，仅对 EADDRINUSE 在有界候选范围内重试，例如最多 32 次；其他错误立即失败。避免“探测空闲 → 关闭 socket → 正式启动”的竞态。超出候选范围明确失败，不杀占用者、不无限扫描。
@@ -93,7 +106,7 @@ Docker 使用容器 ID、project/mode/service 标签和镜像 ID 核验身份，
 
 ## 5. 方便集成各种命令
 
-推荐命令注册表作为单一来源，条目包含 name、description、scope（mode/repository）、execution（host/container/adapter）、kind（task/service）、lock（none/checkout）、argv 或 handler、参数规则、超时及退出码策略。help、分派和 package.json 入口保持同步。
+推荐命令注册表作为单一来源，条目包含 name、description、scope（mode/repository/family）、execution（host/container/adapter）、kind（task/service）、lock（none/checkout/family）、argv 或 handler、参数规则、超时及退出码策略。help、分派和 package.json 入口保持同步。`scope: family` 仅用于 worktree 家族命令（add/list/status/config/remove/prune），必须经 `cwd` 或显式目标解析到具体树，不得沿用当前树身份。
 
 描述示意（需在目标管理器实现，不是已存在的通用 API）：
 
@@ -102,6 +115,7 @@ const commands = {
   lint: { description: '代码检查', scope: 'repository', execution: 'host', kind: 'task', lock: 'none', argv: ['bun', 'run', 'lint'] },
   'db:migrate': { description: '数据库迁移', scope: 'mode', execution: 'adapter', kind: 'task', lock: 'checkout', task: 'migrate' },
   'test:unit': { description: '单元测试', scope: 'repository', execution: 'host', kind: 'task', lock: 'none', argv: ['bun', 'test'] },
+  worktree: { description: '工作树管理', scope: 'family', execution: 'host', kind: 'task', lock: 'family', argv: ['node', 'scripts/mode.mjs', 'worktree'] },
 }
 // 入口示例："mode:lint": "node scripts/mode.mjs lint"
 // 执行示例：spawn(argv[0], [...argv.slice(1), ...forwardedArgs],
@@ -131,3 +145,5 @@ const commands = {
 
 - 本地默认 HTTPS 可用；证书 SAN 与展示地址一致、私钥未入 Git/镜像；证书过期和地址变化可正确处理，错误证书被健康客户端拒绝。
 - HTTPS 页面及 wss/HMR 可用；状态准确报告证书和信任状态；显式 HTTP 例外有清楚说明。
+
+- 启用 worktree 时：从任一棵树执行 `list` 结果一致、端口互异；在树内 `remove .` 与删除主树被拒绝；脏树与运行实例按规则拦截；外部 `rm -rf` 后标记目录缺失并可由 `prune` 收敛；共享配置变更对所有树生效且已运行实例标“需 reload”；配置文件写入端口或哈希被拒绝。详见 [工作树](worktrees.md) 的验收清单。
